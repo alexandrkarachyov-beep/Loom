@@ -1,4 +1,4 @@
-name: Cross-platform Loom
+name: Fork verification of loomc on Windows
 
 on:
   push:
@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         # Swiftly 1.1.0 does not recognize Ubuntu 26.04.
-        os: [macos-26-intel, ubuntu-24.04, windows-latest]
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode 26.2 for the matching SDK and XCTest
@@ -61,6 +61,7 @@ jobs:
           fi
 
   rust:
+    if: github.ref != 'refs/heads/ci/loomc-windows'
     name: Rust ${{ matrix.crate }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -119,6 +120,7 @@ jobs:
             Devkit/media/target/release/loom_media.dll.lib
 
   loom-desktop:
+    if: github.ref != 'refs/heads/ci/loomc-windows'
     name: LoomDesktop on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
