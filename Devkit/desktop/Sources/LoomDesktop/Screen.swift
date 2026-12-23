@@ -1387,8 +1387,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func select(in field: Field, _ e: Element, to p: CGPoint) {
         cancelDragScroll()
-        guard let local = window(e).inverse?.apply(p) else { return }
-        let layout = FieldLayout(e, type, field: field, texts: painter.texts), area = layout.area, scroll = field.scroll, shift = field.shift
+        let layout = FieldLayout(e, type, field: field, texts: painter.texts)
+        let pose = fieldWindow(e, layout)
+        guard let local = pose.inverse?.apply(p) else { return }
+        let area = layout.area, scroll = field.scroll, shift = field.shift
         let shown = CGPoint(x: min(max(local.x, area.minX), area.maxX), y: min(max(local.y, area.minY), area.maxY))
         func moved(_ offset: Double, by distance: CGFloat, limit: Double) -> Double { max(0, min(limit, offset + Double(min(max(distance, -24), 24)))) }
         if Field.multiline(e) {
@@ -1397,7 +1399,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             field.shift = moved(field.shift, by: local.x - shown.x, limit: max(0, layout.textWidth + 2 - Double(area.width)))
         }
         let scrolls = (field.scroll, field.shift) != (scroll, shift)
-        let reached = window(e).apply(CGPoint(x: field.shift == shift ? local.x : shown.x, y: shown.y))
+        let reached = pose.apply(CGPoint(x: field.shift == shift ? local.x : shown.x, y: shown.y))
         if let word = pressedWord {
             let unit = field.unit(pressClicks, at: character(e, field, under: reached))
             field.edit.select(min(word.lowerBound, unit.lowerBound)..<max(word.upperBound, unit.upperBound), reversed: unit.lowerBound < word.lowerBound)
@@ -2294,12 +2296,21 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return fieldCount > 1
     }
 
+    private func fieldWindow(_ e: Element, _ layout: FieldLayout) -> Affine {
+        let pose = window(e)
+        guard let search = layout.search, !search.model.isBare, let slide = e.renderObject as? SearchSlide else { return pose }
+        let shift = slide.remaining(at: painter.time) { search.fitting($0, textWidth: layout.textWidth) }
+        return pose.moved(shift, 0)
+    }
+
     private func spot(_ e: Element, _ field: Field, _ p: CGPoint) -> FieldSpot {
-        window(e).inverse.map { FieldLayout(e, type, field: field, texts: painter.texts).spot($0.apply(p)) } ?? FieldSpot(offset: 0, line: 0)
+        let layout = FieldLayout(e, type, field: field, texts: painter.texts)
+        return fieldWindow(e, layout).inverse.map { layout.spot($0.apply(p)) } ?? FieldSpot(offset: 0, line: 0)
     }
 
     private func character(_ e: Element, _ field: Field, under p: CGPoint) -> Int {
-        window(e).inverse.map { FieldLayout(e, type, field: field, texts: painter.texts).character(under: $0.apply(p)) } ?? 0
+        let layout = FieldLayout(e, type, field: field, texts: painter.texts)
+        return fieldWindow(e, layout).inverse.map { layout.character(under: $0.apply(p)) } ?? 0
     }
 
     private func clears(_ e: Element, at local: CGPoint) -> Bool {
@@ -2717,7 +2728,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard e.kind != .codeField else { return window(e).then(placement).bounds(rect) }
         if !range.isEmpty, let first = layout.rects(range).first { rect = first }
         let left = min(max(rect.minX, area.minX), area.maxX), top = min(max(rect.minY, area.minY), area.maxY)
-        return window(e).then(placement).bounds(CGRect(x: left, y: top, width: max(0, min(rect.maxX, area.maxX) - left), height: max(0, min(rect.maxY, area.maxY) - top)))
+        return fieldWindow(e, layout).then(placement).bounds(CGRect(x: left, y: top, width: max(0, min(rect.maxX, area.maxX) - left), height: max(0, min(rect.maxY, area.maxY) - top)))
     }
 
     func index(_ session: UInt32, _ p: CGPoint) -> Int? {

@@ -23,7 +23,8 @@ struct SearchLayout {
 
     var area: CGRect {
         let input = frames.inputFrame
-        return placed(CGRect(x: input.minX + Self.textPadding, y: 0, width: max(0, input.width - Self.textPadding * 2), height: frames.size.height))
+        let x = min(frames.size.width, max(0, input.origin.x + Self.textPadding))
+        return placed(CGRect(x: x, y: 0, width: max(0, input.size.width - Self.textPadding * 2), height: frames.size.height))
     }
 
     var icon: CGRect? {
@@ -37,6 +38,12 @@ struct SearchLayout {
     }
 
     var spinner: CGRect? { model.showsSpinner ? placed(frames.spinnerFrame) : nil }
+
+    func fitting(_ shift: Double, textWidth: Double) -> Double {
+        guard model.state == .focus else { return shift }
+        let room = max(0, Double(area.width) - 2 - (model.hasText ? textWidth : 0))
+        return mirrored ? max(-room, min(0, shift)) : min(room, max(0, shift))
+    }
 
     func clear(scale: CGFloat) -> CGRect? { model.showsClear && !model.isBare ? placed(frames.clearFrame(scale: scale)) : nil }
 
@@ -65,36 +72,41 @@ final class SearchSlide {
         return slide
     }
 
-    func offset(to x: Double, focused: Bool, still: Bool, at time: Double) -> Double {
+    func offset(to x: Double, focused: Bool, still: Bool, at time: Double, fit: (Double) -> Double = { $0 }) -> Double {
         if let target, focused != self.focused, !still {
             from = target + remaining(at: time) - x
             start = time
-        } else if x != target || still {
+        } else if still || (!focused && x != target) {
             from = 0
         }
         target = x
         self.focused = focused
-        return remaining(at: time)
+        return remaining(at: time, fit: fit)
     }
 
-    private func remaining(at time: Double) -> Double {
+    func remaining(at time: Double, fit: (Double) -> Double = { $0 }) -> Double {
         let progress = (time - start) / Self.duration
-        return from == 0 || progress >= 1 ? 0 : from * (1 - Self.curve.value(at: max(0, progress)))
+        let current = from == 0 || progress >= 1 ? 0 : from * (1 - Self.curve.value(at: max(0, progress)))
+        let shift = fit(current)
+        if current != 0, current != shift { from *= shift / current }
+        return shift
     }
 }
 
 extension Painter {
-    func search(_ e: Element, _ search: SearchLayout, _ block: TextBlock, _ c: Canvas) -> Double {
+    func search(_ e: Element, _ search: SearchLayout, _ layout: FieldLayout, _ c: Canvas) -> Double {
         let gray = palette.ink(.token("grayIcon"), "secondary")
         if let spinner = search.spinner { spinnerFins(c, spinner, palette.ink(e.effectiveForeground, "text")) }
         if let clear = search.clear(scale: scale) { icon(.clear, c, clear, gray) }
         guard let frame = search.icon else { return 0 }
-        let shift = SearchSlide.of(e).offset(to: Double(frame.minX), focused: search.model.state == .focus, still: reducesMotion, at: time)
+        let shift = SearchSlide.of(e).offset(to: Double(frame.minX), focused: search.model.state == .focus, still: reducesMotion, at: time) {
+            search.fitting($0, textWidth: layout.textWidth)
+        }
         if shift != 0 { again(1.0 / 60) }
         c.clipping(CGRect(origin: .zero, size: e.frame.size), Radii()) { inner in
             icon(.magnifier, inner, frame.offsetBy(dx: CGFloat(shift), dy: 0), palette.ink(e.style.tint) ?? gray)
             guard let prompt = search.prompt else { return }
-            inner.text(block, x: Double(prompt.minX) + shift, y: Double(prompt.height - block.size.height) / 2, width: Double(prompt.width), align: .start)
+            inner.text(layout.block, x: Double(prompt.minX) + shift, y: Double(prompt.height - layout.block.size.height) / 2, width: Double(prompt.width), align: .start)
         }
         return shift
     }

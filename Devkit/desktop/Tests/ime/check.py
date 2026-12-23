@@ -12,14 +12,20 @@ WAYLAND = re.compile(r"set_cursor_rectangle\((-?\d+), (-?\d+), (-?\d+), (-?\d+)\
 WINDOWS = re.compile(r"LoomDesktop: native caret (-?\d+) (-?\d+) (-?\d+) (-?\d+)$")
 
 
+COMMIT = ["--type", "ab", "--key", "left", "--preedit", "に@1,1", "--preedit", "日本@0,2", "--commit", "日本"]
+COMBINING = ["--type", "e", "--commit", "\u0301", "--commit", "x"]
+EMOJI = ["--commit", "👨‍👩‍👧", "--commit", "😀", "--key", "backspace", "--key", "left", "--key", "right"]
 REPLAYS = {
-    "commit": (["--type", "ab", "--key", "left", "--preedit", "に@1,1", "--preedit", "日本@0,2", "--commit", "日本"], '"a日本b"', 3, 3, 3),
-    "cancel": (["--type", "ab", "--key", "left", "--preedit", "にほん", "--preedit", ""], '"ab"', 1, 1, 2),
-    "escape": (["--type", "ab", "--preedit", "にほん", "--key", "escape"], '"ab"', 2, 2, 2),
+    "commit": (COMMIT, '"a日本b"', 3, 3, 2),
+    "undo-commit": ([*COMMIT, "--key", "UNDO"], '"ab"', 1, 1, 1),
+    "cancel": (["--type", "ab", "--key", "left", "--preedit", "にほん", "--preedit", ""], '"ab"', 1, 1, 1),
+    "escape": (["--type", "ab", "--preedit", "にほん", "--key", "escape"], '"ab"', 2, 2, 1),
     "undo": (["--type", "a", "--preedit", "にほん", "--commit", "日本", "--key", "UNDO"], '"a"', 1, 1, 1),
     "undo-preedit": (["--type", "a", "--preedit", "にほん", "--key", "UNDO"], '"a"', 1, 1, 1),
-    "combining": (["--type", "e", "--commit", "\u0301", "--commit", "x"], '"e\u0301x"', 3, 3, 3),
-    "emoji": (["--commit", "👨‍👩‍👧", "--commit", "😀", "--key", "backspace", "--key", "left", "--key", "right"], '"👨‍👩‍👧"', 8, 8, 3),
+    "combining": (COMBINING, '"e\u0301x"', 3, 3, 1),
+    "undo-combining": ([*COMBINING, "--key", "UNDO"], '""', 0, 0, 0),
+    "emoji": (EMOJI, '"👨‍👩‍👧"', 8, 8, 2),
+    "undo-emoji-delete": ([*EMOJI, "--key", "UNDO"], '"👨‍👩‍👧😀"', 10, 10, 1),
     "selection": (["--commit", "abc", "--key", "shift-left", "--preedit", "に", "--commit", "二"], '"ab二"', 3, 3, 2),
     "preedit-caret": (["--commit", "東京", "--preedit", "にほん@1,1"], '"東京にほん"', 3, 3, 1),
 }
@@ -133,7 +139,7 @@ def replay(app):
         blurred = [match[2] for match in last if match[1] == "1"][-1] == '"かな"' and last[-1].group(2, 4) == ("secure", "2")
         failed |= not blurred
         print("same" if blurred else "DIFFERENT", "blur and secure field")
-        start = ["--click", "200,133"]
+        start = ["--click", "200,133", "--wait", "0.25"]
         place = ["--commit", "e\u0301W", "--key", "left"]
         cold = draw(start + place, 1)[-1]
         warm = draw(start + ["--commit", "\u00e9W", "--key", "backspace", "--key", "backspace", *place], 1)[-1]
@@ -173,10 +179,14 @@ def replay(app):
             for keys in ([], ["up"] * 11, ["up"] * 11 + ["down"] * 7):
                 draw([*note, "\n".join(["abcd"] * 12), *(v for key in keys for v in ("--key", key))], scale)
                 failed |= caret(trace, image, scale)
-            for steps in (["--click", "200,133", "--wait", "0.25", "--commit", "東京", "--preedit", "にほん@1,1"],
-                          ["--click", "200,175", "--commit", "one", "--key", "enter", "--preedit", "に"]):
-                draw(steps, scale)
+            for delay in ([], ["--wait", "0.25"]):
+                last = draw(["--click", "200,133", *delay, "--commit", "東京", "--preedit", "にほん@1,1"], scale)[-1]
+                if last[5] != "2..5":
+                    print("DIFFERENT", "search preedit", last[5])
+                    failed = True
                 failed |= caret(trace, image, scale)
+            draw(["--click", "200,175", "--commit", "one", "--key", "enter", "--preedit", "に"], scale)
+            failed |= caret(trace, image, scale)
     return failed
 
 

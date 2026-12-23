@@ -7,8 +7,8 @@ final class SearchFieldTests: XCTestCase {
     private let size = CGSize(width: 300, height: 30), text = CGPoint(x: 100, y: 15), button = CGPoint(x: 282, y: 15)
     private var events: [String] = []
 
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
         screen.emitted = { name, args in
             self.events.append(([name] + args.map(\.text)).joined(separator: " "))
             return true
@@ -209,6 +209,186 @@ final class SearchFieldTests: XCTestCase {
         screen.type("\n")
         XCTAssertEqual(events, ["change a"])
         XCTAssertEqual(screen.accessNodes().first?.value, "a")
+    }
+
+    func testCaretSelectionAndHitTestingFollowTheSlidingSearchText() throws {
+        prepareDesktopText()
+        let source = Self.bound("")
+        let idle = try XCTUnwrap(layout(source).search?.icon)
+        let focused = try XCTUnwrap(layout(source, focused: true).search?.icon)
+        let screen = try open(source)
+        click(screen, text)
+        type(screen, "abc")
+        let session = try XCTUnwrap(screen.painter.field?.session)
+        func caret() throws -> CGRect { try XCTUnwrap(screen.caret(session, 1..<1)) }
+        let initial = try caret()
+        let selection = try XCTUnwrap(screen.caret(session, 1..<3))
+        XCTAssertEqual(screen.index(session, CGPoint(x: initial.midX, y: initial.midY)), 1)
+        let end = try XCTUnwrap(screen.caret(session, 3..<3))
+        let destination = CGPoint(x: end.midX, y: end.midY)
+        screen.down(CGPoint(x: initial.midX, y: initial.midY), button: 0, clicks: 1, modifiers: 0)
+        screen.move(destination, held: true)
+        screen.up(destination, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(screen.painter.field?.edit.selection, 1..<3)
+        screen.frame(size, scale: 1, time: 0.1)
+        let middle = try caret()
+        XCTAssertEqual(screen.index(session, CGPoint(x: middle.midX, y: middle.midY)), 1)
+        screen.frame(size, scale: 1, time: 0.3)
+        let final = try caret()
+        XCTAssertEqual(screen.index(session, CGPoint(x: final.midX, y: final.midY)), 1)
+        let settled = try XCTUnwrap(screen.caret(session, 1..<3))
+        XCTAssertGreaterThan(initial.minX, middle.minX)
+        XCTAssertGreaterThan(middle.minX, final.minX)
+        XCTAssertEqual(initial.minX - final.minX, idle.minX - focused.minX, accuracy: 0.001)
+        XCTAssertEqual(selection.minX - settled.minX, idle.minX - focused.minX, accuracy: 0.001)
+    }
+
+    func testPastingDuringTheSlideKeepsBothEndsInsideTheField() throws {
+        prepareDesktopText()
+        let query = String(repeating: "0", count: 80)
+        for mirrored in [false, true] {
+            let source = Self.bound("")
+            let screen = try open(source, rightToLeft: mirrored)
+            click(screen, text)
+            screen.type(query)
+            screen.frame(size, scale: 1, time: 0)
+            let session = try XCTUnwrap(screen.painter.field?.session)
+            let area = try layout(Self.bound(query), rightToLeft: mirrored, focused: true).area
+            for offset in [query.utf16.count, 0] {
+                if offset == 0 {
+                    screen.key("home", modifiers: 0)
+                    screen.frame(size, scale: 1, time: 0.05)
+                }
+                let caret = try XCTUnwrap(screen.caret(session, offset..<offset))
+                XCTAssertGreaterThanOrEqual(caret.minX, area.minX)
+                XCTAssertLessThanOrEqual(caret.maxX, area.maxX)
+                XCTAssertEqual(screen.index(session, CGPoint(x: caret.midX, y: caret.midY)), offset)
+            }
+        }
+    }
+
+    func testAPasteOrMarkedTextFitsBeforeTheNextFrame() throws {
+        prepareDesktopText()
+        for mirrored in [false, true] {
+            for composing in [false, true] {
+                let source = Self.bound("")
+                let screen = try open(source, rightToLeft: mirrored)
+                click(screen, text)
+                let field = try XCTUnwrap(screen.painter.field)
+                let query = String(repeating: mirrored ? "שלום" : "abcd", count: 25)
+                if composing {
+                    screen.edit(1, session: field.session, range: nil, text: query, selected: nil)
+                    XCTAssertEqual(field.edit.marked, 0..<query.utf16.count)
+                } else {
+                    screen.paste(query)
+                }
+                let end = query.utf16.count
+                let area = try layout(source, rightToLeft: mirrored, focused: true).area
+                let immediate = try XCTUnwrap(screen.caret(field.session, end..<end))
+                XCTAssertGreaterThanOrEqual(immediate.minX, area.minX)
+                XCTAssertLessThanOrEqual(immediate.maxX, area.maxX)
+                screen.frame(size, scale: 1, time: 0.05)
+                XCTAssertEqual(screen.caret(field.session, end..<end), immediate)
+            }
+        }
+    }
+
+    func testDraggingOutsideAfterAPasteScrollsUntilRelease() throws {
+        prepareDesktopText()
+        let screen = try open(Self.bound(""))
+        screen.clock.uptime = { 0 }
+        click(screen, text)
+        screen.paste(String(repeating: "abcdef", count: 20))
+        screen.key("home", modifiers: 16)
+        screen.frame(size, scale: 1, time: 0.01)
+        let field = try XCTUnwrap(screen.painter.field)
+        let start = try XCTUnwrap(screen.caret(field.session, 1..<1))
+        let outside = CGPoint(x: size.width + 12, y: start.midY)
+        screen.down(CGPoint(x: start.midX, y: start.midY), button: 0, clicks: 1, modifiers: 0)
+        screen.move(outside, held: true)
+        let first = field.edit.selection
+        XCTAssertEqual(first.lowerBound, 1)
+        screen.frame(size, scale: 1, time: 0.07)
+        XCTAssertGreaterThan(field.edit.selection.count, first.count)
+        screen.up(outside, button: 0, clicks: 1, modifiers: 0)
+        let released = field.edit.selection
+        screen.frame(size, scale: 1, time: 0.14)
+        XCTAssertEqual(field.edit.selection, released)
+    }
+
+    func testShrinkingTheInputAreaToZeroKeepsTheComposition() throws {
+        prepareDesktopText()
+        for mirrored in [false, true] {
+            let screen = try open(Self.bound(""), rightToLeft: mirrored)
+            click(screen, text)
+            let field = try XCTUnwrap(screen.painter.field)
+            screen.edit(1, session: field.session, range: nil, text: "東京", selected: 1..<1)
+            for width: CGFloat in [68, 48, 24, 0] {
+                screen.frame(CGSize(width: width, height: size.height), scale: 1, time: 0.05)
+                let e = try XCTUnwrap(field.element)
+                let area = FieldLayout(e, screen.type, field: field, texts: screen.painter.texts).area
+                XCTAssertEqual(area.width, 0, "width \(width)")
+                let collapsed = try XCTUnwrap(screen.caret(field.session, 1..<1))
+                XCTAssertEqual(collapsed.width, 0)
+                XCTAssertTrue((0...width).contains(collapsed.minX))
+            }
+            screen.frame(size, scale: 1, time: 0.1)
+            XCTAssertEqual(field.edit.marked, 0..<2)
+            XCTAssertEqual(field.edit.text, "東京")
+            XCTAssertEqual(screen.caret(field.session, 1..<1)?.width, 1)
+        }
+    }
+
+    func testMirroredSlideTracksTheTrailingEdgeOnResize() throws {
+        prepareDesktopText()
+        let screen = try open(Self.bound(""), rightToLeft: true)
+        click(screen, text)
+        let session = try XCTUnwrap(screen.painter.field?.session)
+        let initial = try XCTUnwrap(screen.caret(session, 0..<0))
+        screen.frame(CGSize(width: size.width - 1, height: size.height), scale: 1, time: 0)
+        let resized = try XCTUnwrap(screen.caret(session, 0..<0))
+        XCTAssertEqual(resized.minX, initial.minX - 1, accuracy: 0.001)
+    }
+
+    func testReplacingAMarkedRunDoesNotReviveAStoppedSlide() throws {
+        prepareDesktopText()
+        for draw in [false, true] {
+            let screen = try open(Self.bound(""))
+            click(screen, text)
+            let session = try XCTUnwrap(screen.painter.field?.session)
+            screen.edit(1, session: session, range: nil, text: String(repeating: "abc", count: 40), selected: 0..<0)
+            let pinned = try XCTUnwrap(screen.caret(session, 0..<0))
+            if draw { screen.frame(size, scale: 1, time: 0.01) }
+            screen.edit(1, session: session, range: nil, text: "a", selected: 0..<0)
+            let short = try XCTUnwrap(screen.caret(session, 0..<0))
+            XCTAssertEqual(short.minX, pinned.minX, accuracy: 0.001)
+        }
+    }
+
+    func testAnOversizedPromptNeverPullsTheCaretOutside() throws {
+        prepareDesktopText()
+        let source = "VStack { SearchField(\"\(String(repeating: "W", count: 60))\") }"
+        for mirrored in [false, true] {
+            let screen = try open(source, rightToLeft: mirrored)
+            click(screen, text)
+            let session = try XCTUnwrap(screen.painter.field?.session)
+            let area = try layout(source, rightToLeft: mirrored, focused: true).area
+            let caret = try XCTUnwrap(screen.caret(session, 0..<0))
+            XCTAssertGreaterThanOrEqual(caret.minX, area.minX)
+            XCTAssertLessThanOrEqual(caret.maxX, area.maxX)
+        }
+    }
+
+    func testTypingDoesNotShortenASlideThatStillFits() {
+        let slide = SearchSlide()
+        _ = slide.offset(to: 130, focused: false, still: false, at: 0)
+        _ = slide.offset(to: 10, focused: true, still: false, at: 0)
+        let before = slide.offset(to: 10, focused: true, still: false, at: 0.1)
+        XCTAssertTrue((0..<80).contains(before))
+        XCTAssertEqual(slide.offset(to: 10, focused: true, still: false, at: 0.1) { min($0, 80) }, before)
+        XCTAssertEqual(slide.offset(to: 10, focused: true, still: false, at: 0.1) { min($0, 10) }, 10)
+        XCTAssertLessThan(slide.offset(to: 10, focused: true, still: false, at: 0.11), 10)
+        XCTAssertEqual(slide.offset(to: 10, focused: true, still: true, at: 0.12), 0)
     }
 
     func testThePromptSlidesOnlyWhenTheFocusChanges() {

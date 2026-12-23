@@ -1449,7 +1449,7 @@ final class Painter {
         let layout = FieldLayout(e, type, field: active, texts: texts)
         var c = c
         if let search = layout.search {
-            let shift = self.search(e, search, layout.block, c)
+            let shift = self.search(e, search, layout, c)
             c.t = Affine.translation(shift, 0).then(c.t)
         }
         c.clipping(layout.area, Radii()) { inner in
