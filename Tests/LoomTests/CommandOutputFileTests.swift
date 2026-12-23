@@ -4,7 +4,16 @@ import XCTest
 
 final class CommandOutputFileTests: XCTestCase {
     private func fixture() throws -> (URL, URL) {
+        #if os(Linux) || os(Windows)
+        let products = try XCTUnwrap(Bundle.main.executableURL).deletingLastPathComponent()
+        #if os(Windows)
+        let executable = products.appendingPathComponent("loomc.exe")
+        #else
+        let executable = products.appendingPathComponent("loomc")
+        #endif
+        #else
         let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("loomc")
+        #endif
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: executable.path), "loomc is not built beside the test bundle")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-output-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
