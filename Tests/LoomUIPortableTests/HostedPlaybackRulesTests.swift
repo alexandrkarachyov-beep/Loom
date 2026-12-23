@@ -89,12 +89,32 @@ final class HostedPlaybackRulesTests: XCTestCase {
                 let inside = rect.intersects(visible)
                 var range = LoomHostedRange()
                 range.limit(rect, inside: inside, of: visible, origin: start)
-                XCTAssertTrue(range.contains(start) || !inside)
+                if inside {
+                    XCTAssertEqual(range.contains(start), !rect.intersection(visible).isEmpty, "\(rect)")
+                }
                 for dx in stride(from: CGFloat(-450), through: 450, by: 75) {
                     for dy in stride(from: CGFloat(-350), through: 350, by: 35) where range.contains(CGPoint(x: start.x + dx, y: start.y + dy)) {
                         XCTAssertEqual(rect.offsetBy(dx: dx, dy: dy).intersects(visible), inside, "\(rect) moved by \(dx), \(dy)")
                     }
                 }
+            }
+        }
+    }
+
+    func testEdgeContactRequiresAnotherVisibilityCheck() {
+        let edges = [
+            (cell(-40, 100), CGPoint(x: 1, y: 0)),
+            (cell(400, 100), CGPoint(x: -1, y: 0)),
+            (cell(100, -40), CGPoint(x: 0, y: 1)),
+            (cell(100, 300), CGPoint(x: 0, y: -1))
+        ]
+        for (rect, inward) in edges {
+            for inside in [false, true] {
+                var range = LoomHostedRange()
+                range.limit(rect, inside: inside, of: visible, origin: .zero)
+                XCTAssertFalse(range.contains(.zero))
+                XCTAssertEqual(range.contains(inward), inside)
+                XCTAssertEqual(range.contains(CGPoint(x: -inward.x, y: -inward.y)), !inside)
             }
         }
     }
