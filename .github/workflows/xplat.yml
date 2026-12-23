@@ -1,4 +1,4 @@
-name: Fork verification of loomc on Windows
+name: Diagnose Foundation date formatting on Windows
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   portable:
-    name: Swift 6.2 on ${{ matrix.os }}
+    name: Clock on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -36,32 +36,23 @@ jobs:
           swift-version: swift-6.2.3-release
           swift-build: 6.2.3-RELEASE
       - run: swift --version
-      - name: Build portable modules and run LoomTests
-        shell: bash
+      - name: Compare Foundation date and calendar calls in separate processes
+        shell: pwsh
         run: |
-          flags=()
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
-          fi
-          for target in LoomGeometry LoomCore LoomCompiler LoomCoreAnimation; do
-            swift build --target "$target" "${flags[@]}"
-          done
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            # The portable package only has LoomTests. Expanding the filter exceeds the Windows command line limit.
-            # Match the 8 MiB LoomDesktop stack for recursive VM tests. Keep Git Bash from rewriting the linker flag.
-            MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
-          elif [[ "$RUNNER_OS" == Linux ]]; then
-            # SwiftPM passes all matching test names as one argument, limited to 128 KiB on Linux.
-            swift test --filter 'LoomTests\.[A-D]'
-            swift test --skip-build --filter 'LoomTests\.[E-K]'
-            swift test --skip-build --filter 'LoomTests\.[L-P]'
-            swift test --skip-build --filter 'LoomTests\.[Q-Z]|Loom3DPhysicsTests'
-          else
-            swift test --filter LoomTests "${flags[@]}"
-          fi
+          swiftc -g -Xlinker /STACK:8388608 WindowsClockProbe.swift -o probe.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Could not compile the probe' }
+          $failed = 0
+          foreach ($zone in 'America/Nuuk','Africa/Cairo','Asia/Beirut','America/Havana','America/Santiago','Atlantic/Azores','Europe/Berlin','America/New_York') {
+            foreach ($mode in 'clock','fixed','style','names','normal','both') {
+              & ./probe.exe $mode en_US $zone
+              Write-Host "RESULT $zone $mode $LASTEXITCODE"
+              if ($LASTEXITCODE -ne 0) { $failed += 1 }
+            }
+          }
+          if ($failed -gt 0) { throw "$failed probes failed" }
 
   rust:
-    if: github.ref != 'refs/heads/ci/loomc-windows'
+    if: github.ref != 'refs/heads/ci/windows-clock-check'
     name: Rust ${{ matrix.crate }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -120,7 +111,7 @@ jobs:
             Devkit/media/target/release/loom_media.dll.lib
 
   loom-desktop:
-    if: github.ref != 'refs/heads/ci/loomc-windows'
+    if: github.ref != 'refs/heads/ci/windows-clock-check'
     name: LoomDesktop on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
