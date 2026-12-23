@@ -77,7 +77,7 @@ final class SearchSlide {
         return remaining(at: time)
     }
 
-    private func remaining(at time: Double) -> Double {
+    func remaining(at time: Double) -> Double {
         let progress = (time - start) / Self.duration
         return from == 0 || progress >= 1 ? 0 : from * (1 - Self.curve.value(at: max(0, progress)))
     }

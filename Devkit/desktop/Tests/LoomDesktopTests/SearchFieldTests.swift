@@ -211,6 +211,31 @@ final class SearchFieldTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes().first?.value, "a")
     }
 
+    func testCaretSelectionAndHitTestingFollowTheSlidingSearchText() throws {
+        prepareDesktopText()
+        let source = Self.bound("")
+        let idle = try XCTUnwrap(layout(source).search?.icon)
+        let focused = try XCTUnwrap(layout(source, focused: true).search?.icon)
+        let screen = try open(source)
+        click(screen, text)
+        type(screen, "abc")
+        let session = try XCTUnwrap(screen.painter.field?.session)
+        func caret() throws -> CGRect { try XCTUnwrap(screen.caret(session, 1..<1)) }
+        let initial = try caret()
+        let selection = try XCTUnwrap(screen.caret(session, 1..<3))
+        XCTAssertEqual(screen.index(session, CGPoint(x: initial.midX, y: initial.midY)), 1)
+        screen.frame(size, scale: 1, time: 0.1)
+        let middle = try caret()
+        XCTAssertEqual(screen.index(session, CGPoint(x: middle.midX, y: middle.midY)), 1)
+        screen.frame(size, scale: 1, time: 0.3)
+        let final = try caret()
+        let settled = try XCTUnwrap(screen.caret(session, 1..<3))
+        XCTAssertGreaterThan(initial.minX, middle.minX)
+        XCTAssertGreaterThan(middle.minX, final.minX)
+        XCTAssertEqual(initial.minX - final.minX, idle.minX - focused.minX, accuracy: 0.001)
+        XCTAssertEqual(selection.minX - settled.minX, idle.minX - focused.minX, accuracy: 0.001)
+    }
+
     func testThePromptSlidesOnlyWhenTheFocusChanges() {
         let slide = SearchSlide()
         XCTAssertEqual(slide.offset(to: 110, focused: false, still: false, at: 0), 0)
