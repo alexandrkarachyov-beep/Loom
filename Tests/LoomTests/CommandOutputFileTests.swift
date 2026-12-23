@@ -35,6 +35,7 @@ final class CommandOutputFileTests: XCTestCase {
         for path in ["compiled screen.loomb", "./-screen.loomb"] {
             let result = try compile(executable, in: folder, arguments: ["-o", path, "--dump"])
             XCTAssertEqual(result.status, 0, result.error)
+            XCTAssertTrue(result.output.contains("node[0]"), result.output)
             let document = try Document(data: Data(contentsOf: folder.appendingPathComponent(path)))
             XCTAssertEqual(document.nodes.count, 1)
         }
@@ -51,11 +52,9 @@ final class CommandOutputFileTests: XCTestCase {
         XCTAssertEqual(regular.status, 1)
         XCTAssertTrue(regular.error.contains("no views"))
 
-        let output = Pipe()
-        let module = try compile(executable, in: folder, arguments: skip, output: output.fileHandleForWriting)
-        output.fileHandleForWriting.closeFile()
+        let module = try compile(executable, in: folder, arguments: skip)
         XCTAssertEqual(module.status, 0, module.error)
-        XCTAssertEqual(String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "screen.loom: module\n")
+        XCTAssertEqual(module.output, "screen.loom: module\n")
 
         for (text, message) in [("state a = 1", "no views"), ("let a = 1\nlet a = 2", "duplicate state a")] {
             try text.write(to: source, atomically: true, encoding: .utf8)
@@ -66,8 +65,9 @@ final class CommandOutputFileTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["screen.loom"])
     }
 
-    private func compile(_ executable: URL, in folder: URL, arguments: [String], output: FileHandle = .nullDevice) throws -> (status: Int32, error: String) {
+    private func compile(_ executable: URL, in folder: URL, arguments: [String]) throws -> (status: Int32, output: String, error: String) {
         let process = Process()
+        let output = Pipe()
         let error = Pipe()
         process.executableURL = executable
         process.currentDirectoryURL = folder
@@ -76,8 +76,9 @@ final class CommandOutputFileTests: XCTestCase {
         process.standardOutput = output
         process.standardError = error
         try process.run()
-        let data = error.fileHandleForReading.readDataToEndOfFile()
+        let diagnostics = error.fileHandleForReading.readDataToEndOfFile()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self), String(decoding: diagnostics, as: UTF8.self))
     }
 }
