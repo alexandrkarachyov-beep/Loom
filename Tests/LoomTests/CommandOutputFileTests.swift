@@ -4,8 +4,17 @@ import XCTest
 
 final class CommandOutputFileTests: XCTestCase {
     private func fixture() throws -> (URL, URL) {
+        #if os(Linux) || os(Windows)
+        let products = try XCTUnwrap(Bundle.main.executableURL).deletingLastPathComponent()
+        #if os(Windows)
+        let executable = products.appendingPathComponent("loomc.exe")
+        #else
+        let executable = products.appendingPathComponent("loomc")
+        #endif
+        #else
         let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("loomc")
-        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: executable.path), "loomc is not built beside the test bundle")
+        #endif
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: executable.path), "loomc is not built at \(executable.path)")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-output-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try FileManager.default.removeItem(at: folder) }
@@ -19,17 +28,18 @@ final class CommandOutputFileTests: XCTestCase {
         for arguments in [["-o"], ["-o", ""], ["-o", "--dump"], ["-o", "one.loomb", "-o", "two.loomb"]] {
             let result = try compile(executable, in: folder, arguments: arguments)
             XCTAssertEqual(result.status, 2, "\(arguments)")
-            XCTAssertEqual(result.error, "-o requires exactly one output path\n", "\(arguments)")
+            XCTAssertEqual(result.text, "-o requires exactly one output path\n", "\(arguments)")
         }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["screen.loom"])
 
         for path in ["compiled screen.loomb", "./-screen.loomb"] {
-            let result = try compile(executable, in: folder, arguments: ["-o", path, "--dump"])
-            XCTAssertEqual(result.status, 0, result.error)
+            let result = try compile(executable, in: folder, arguments: ["-o", path, "--dump"], captureOutput: true)
+            XCTAssertEqual(result.status, 0, result.text)
+            XCTAssertTrue(result.text.contains("node[0]"), result.text)
             let document = try Document(data: Data(contentsOf: folder.appendingPathComponent(path)))
             XCTAssertEqual(document.nodes.count, 1)
         }
-        XCTAssertEqual(try compile(executable, in: folder, arguments: []).status, 0)
+        XCTAssertEqual(try compile(executable, in: folder, arguments: [], captureOutput: true).status, 0)
     }
 
     func testOnlyValidModulesAreSkippedAndOnlyWhenRequested() throws {
@@ -40,34 +50,31 @@ final class CommandOutputFileTests: XCTestCase {
         try "let answer = 42".write(to: source, atomically: true, encoding: .utf8)
         let regular = try compile(executable, in: folder, arguments: arguments)
         XCTAssertEqual(regular.status, 1)
-        XCTAssertTrue(regular.error.contains("no views"))
+        XCTAssertTrue(regular.text.contains("no views"))
 
-        let output = Pipe()
-        let module = try compile(executable, in: folder, arguments: skip, output: output.fileHandleForWriting)
-        output.fileHandleForWriting.closeFile()
-        XCTAssertEqual(module.status, 0, module.error)
-        XCTAssertEqual(String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "screen.loom: module\n")
+        let module = try compile(executable, in: folder, arguments: skip, captureOutput: true)
+        XCTAssertEqual(module.status, 0, module.text)
+        XCTAssertEqual(module.text, "screen.loom: module\n")
 
         for (text, message) in [("state a = 1", "no views"), ("let a = 1\nlet a = 2", "duplicate state a")] {
             try text.write(to: source, atomically: true, encoding: .utf8)
             let result = try compile(executable, in: folder, arguments: skip)
             XCTAssertEqual(result.status, 1)
-            XCTAssertTrue(result.error.contains(message), result.error)
+            XCTAssertTrue(result.text.contains(message), result.text)
         }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["screen.loom"])
     }
 
-    private func compile(_ executable: URL, in folder: URL, arguments: [String], output: FileHandle = .nullDevice) throws -> (status: Int32, error: String) {
+    private func compile(_ executable: URL, in folder: URL, arguments: [String], captureOutput: Bool = false) throws -> (status: Int32, text: String) {
         let process = Process()
-        let error = Pipe()
+        let pipe = Pipe()
         process.executableURL = executable
         process.currentDirectoryURL = folder
         process.arguments = ["screen.loom"] + arguments
         process.environment = ProcessInfo.processInfo.environment.filter { $0.key != "LOOM_DEVELOPER_CLI" }
-        process.standardOutput = output
-        process.standardError = error
+        if captureOutput { process.standardOutput = pipe } else { process.standardError = pipe }
         try process.run()
-        let data = error.fileHandleForReading.readDataToEndOfFile()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))
     }

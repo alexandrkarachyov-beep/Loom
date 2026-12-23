@@ -336,7 +336,6 @@ final class LibraryStandardHelpersTests: XCTestCase {
             func formatter(_ time: DateFormatter.Style) -> DateFormatter {
                 let f = DateFormatter()
                 f.locale = Locale(identifier: "en_US")
-                f.timeZone = zone
                 f.dateStyle = .medium
                 f.timeStyle = time
                 return f
@@ -345,6 +344,9 @@ final class LibraryStandardHelpersTests: XCTestCase {
             func shown(_ offset: Int, now: Int) throws -> String {
                 let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: day + offset, hour: 15)))
                 let clock = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: day + now, hour: 18)))
+                let displayZone = LoomLocaleFormatters.formatterZone(zone, at: date)
+                full.timeZone = displayZone
+                written.timeZone = displayZone
                 return LoomStandardLibrary.namingNearDay(date, writtenAs: written.string(from: date), in: full.string(from: date), now: clock, locale: full.locale, timeZone: zone)
             }
             XCTAssertTrue(try shown(0, now: 0).hasPrefix("Today"), name)
