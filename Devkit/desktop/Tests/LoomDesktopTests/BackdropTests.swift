@@ -54,6 +54,26 @@ final class BackdropTests: XCTestCase {
         XCTAssertEqual(CGFloat(Backdrop.levels[15]), middle.alpha, accuracy: 0.02)
     }
 
+    func testSegmentsDoNotReplaceUnsupportedVariableBlurWithGlass() throws {
+        let document = try LoomCompiler.compile("""
+        ZStack {
+            Segments(titles: ["One"], selected: 0).backdrop(material: "variableBlur", fade: "top", edgeSize: 40)
+            Segments(titles: ["Two"], selected: 0).glass(appearance: "dark")
+        }
+        """)
+        let type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: try Images(icons: nil, media: nil))
+        let session = LoomLayoutSession(document: document, measurer: type)
+        let controls = session.layout(in: CGSize(width: 160, height: 100)).children
+        let blur = try XCTUnwrap(controls.first), glass = try XCTUnwrap(controls.last)
+        let supported = GlassSetting.supported
+        defer { GlassSetting.supported = supported }
+        GlassSetting.supported = { false }
+        XCTAssertEqual(blur.glassBackdrop, .null)
+        XCTAssertEqual(glass.glassBackdrop.fields?["appearance"]?.text, "dark")
+        GlassSetting.supported = { true }
+        XCTAssertNotEqual(blur.glassBackdrop, .null)
+    }
+
     func testWhatIsBehindShowsThroughAndIsBlurred() throws {
         let bare = try shot(".hidden(true)")
         for look in ["blur: 6", "material: \"window\"", "material: \"ultraDark\"", "material: \"light\"", "material: \"menu\"", "material: \"variableBlur\", blur: 6, edgeSize: 30"] {
