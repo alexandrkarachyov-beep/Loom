@@ -225,25 +225,32 @@ final class ScreenResolverTests: XCTestCase {
         return (resolver(), bundled)
     }
 
-    private func changeRow(_ source: String?, at time: TimeInterval, _ resolver: LoomScreenResolver) throws {
-        if let source { try resolver.writeOverride(id: "row", source: source) } else { try resolver.removeOverride(id: "row") }
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: time)], ofItemAtPath: overrides.path)
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+    func testEditingAModuleRefreshesTheListingEvenWhenTheDirectoryStampStaysTheSame() throws {
+        let (resolver, _) = try serve()
+        let catalog = try XCTUnwrap(LoomScreenResolver.sources)
+        let stamp = Date(timeIntervalSince1970: 1000)
+        func listed() -> [String] { resolver.moduleOverrideIDs(in: overrides, catalog: catalog, stamp: stamp) }
+
+        XCTAssertEqual(listed(), [])
+        try resolver.writeOverride(id: "row", source: "component Row() { Text(\"changed\") }")
+        XCTAssertEqual(listed(), ["row"])
+        try resolver.removeOverride(id: "row")
+        XCTAssertEqual(listed(), [])
     }
 
     func testAChangedModuleReachesTheScreensThatImportIt() throws {
         let (resolver, bundled) = try serve()
         let module = overrides.appendingPathComponent("row.loom")
         XCTAssertEqual(resolver.resolve(id: "news", bundled: bundled).1, .bundled)
-        try changeRow("component Row() { Text(\"changed\") }", at: 1000, resolver)
+        try resolver.writeOverride(id: "row", source: "component Row() { Text(\"changed\") }")
         let (document, origin) = resolver.resolve(id: "news", bundled: bundled)
         XCTAssertEqual(origin, .override(module))
         XCTAssertNotEqual(document, bundled)
-        try changeRow("component Row(", at: 2000, resolver)
+        try resolver.writeOverride(id: "row", source: "component Row(")
         let (kept, rejected) = resolver.resolve(id: "news", bundled: bundled)
         XCTAssertEqual(kept, bundled)
         guard case .rejectedOverride(module, _) = rejected else { return XCTFail("\(rejected)") }
-        try changeRow(nil, at: 3000, resolver)
+        try resolver.removeOverride(id: "row")
         XCTAssertEqual(resolver.resolve(id: "news", bundled: bundled).1, .bundled)
         XCTAssertEqual(LoomScreenResolver.moduleDependents(["row"], among: ["news", "chat"]), ["news"])
     }

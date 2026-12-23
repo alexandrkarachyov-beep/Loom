@@ -18,14 +18,19 @@ extension LoomScreenResolver {
     }
 
     private static let listingLock = NSLock()
+    private static var listingRevision = 0
     private static var listings: [String: (stamp: Date, generation: Int, ids: [String])] = [:]
 
-    func moduleOverrideIDs(in dir: URL, catalog: LoomSourceCatalog) -> [String] {
-        let stamp = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+    static func invalidateModuleListing(in dir: URL) {
+        listingLock.withLock {
+            listings[dir.path] = nil
+            listingRevision &+= 1
+        }
+    }
+
+    func moduleOverrideIDs(in dir: URL, catalog: LoomSourceCatalog, stamp: Date) -> [String] {
         let generation = catalog.generation
-        LoomScreenResolver.listingLock.lock()
-        let cached = LoomScreenResolver.listings[dir.path]
-        LoomScreenResolver.listingLock.unlock()
+        let (cached, revision) = Self.listingLock.withLock { (Self.listings[dir.path], Self.listingRevision) }
         if let cached, cached.stamp == stamp, cached.generation == generation, stamp != .distantPast {
             return cached.ids
         }
@@ -34,16 +39,19 @@ extension LoomScreenResolver {
             .map { String($0.dropLast(".loom".count)) }
             .filter { catalog.isModule($0) }
             .sorted()
-        LoomScreenResolver.listingLock.lock()
-        LoomScreenResolver.listings[dir.path] = (stamp, generation, ids)
-        LoomScreenResolver.listingLock.unlock()
+        Self.listingLock.withLock {
+            if revision == Self.listingRevision {
+                Self.listings[dir.path] = (stamp, generation, ids)
+            }
+        }
         return ids
     }
 
     public func activeModuleOverrides() -> [String: (url: URL, data: Data)] {
         guard let dir = directory, let catalog = LoomScreenResolver.sources, catalog.hasModules else { return [:] }
         var active: [String: (url: URL, data: Data)] = [:]
-        for id in moduleOverrideIDs(in: dir, catalog: catalog) {
+        let stamp = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        for id in moduleOverrideIDs(in: dir, catalog: catalog, stamp: stamp) {
             let name = id + ".loom"
             guard !isLocked(id) else { continue }
             let url = dir.appendingPathComponent(name)

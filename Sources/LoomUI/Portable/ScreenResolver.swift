@@ -183,6 +183,7 @@ public struct LoomScreenResolver {
         let data = Data(source.utf8)
         let record = tracksVersions ? makeRecord(id: id, source: source, data: data, request: request, baseSource: baseSource, state: state) : nil
         let metadata = try record?.encoded()
+        defer { Self.invalidateModuleListing(in: dir) }
         try write(data, to: dir.appendingPathComponent("\(id).loom"))
         remove(dir.appendingPathComponent("\(id).loomb"))
         if let metadata {
@@ -290,6 +291,7 @@ public struct LoomScreenResolver {
         guard let dir = directory, LoomScreenResolver.isValidScreenId(id) else { throw LoomOverrideError("bad screen id") }
         for ext in ["loom", "loomb"] { remove(dir.appendingPathComponent("\(id).\(ext)")) }
         remove(recordURL(id: id))
+        Self.invalidateModuleListing(in: dir)
     }
 
     public func writeComponents(_ source: String) throws {
